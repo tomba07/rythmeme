@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Tap Tempo → Animation Sync</title>
+<style>
+  body { margin:0; font-family:system-ui, Arial, sans-serif; background:#0f172a; color:#e2e8f0; display:grid; place-items:center; min-height:100vh; }
+  .app { width:min(900px,92vw); display:grid; gap:16px; }
+  video { width:100%; max-height:60vh; border-radius:16px; box-shadow:0 10px 30px rgba(0,0,0,.35); }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  .controls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; }
+  button {
+    background:#0b1220; color:#e2e8f0; border:1px solid #1e293b;
+    padding:10px 14px; border-radius:10px; cursor:pointer; user-select:none;
+  }
+  #tapBtn { font-size:20px; padding:14px 18px; }
+  .badge { padding:6px 10px; border-radius:999px; border:1px solid #1e293b; background:#0b1220; }
+  .label { color:#94a3b8; font-size:14px; }
+  .stat { font-size:28px; font-weight:700; }
+</style>
+</head>
+<body>
+<div class="app">
+  <video id="anim" src="dog.mp4" loop autoplay muted playsinline></video>
+
+  <div class="controls">
+    <button id="tapBtn">🎧 Tap (Space)</button>
+    <button id="halveBtn">½×</button>
+    <button id="doubleBtn">2×</button>
+    <button id="resetBtn">Reset</button>
+    <span class="badge">Default GIF tempo: <strong>120</strong> BPM</span>
+  </div>
+
+  <div class="row">
+    <div class="label">Tapped BPM:</div>
+    <div class="stat"><span id="bpm">—</span></div>
+    <div class="label" style="margin-left:12px;">Playback rate:</div>
+    <div class="stat"><span id="rate">1.00</span>x</div>
+    <div class="label" style="margin-left:12px;">Taps used:</div>
+    <div class="stat"><span id="count">0</span></div>
+  </div>
+
+  <div class="label" id="status">Tap in time with the music (quarter notes). Idle > 2s resets the series.</div>
+</div>
+
+<script>
+/*** Settings ***/
+const DEFAULT_BPM = 120;
+const MIN_BPM = 60, MAX_BPM = 200;          // accepted tap range
+const IDLE_RESET_SEC = 2.0;                  // gap to auto-reset tap series
+const MAX_TAPS = 10;                         // how many taps to average
+const TRIM = 1;                              // trim 1 fastest & 1 slowest interval (robust)
+
+/*** UI ***/
+const anim = document.getElementById('anim');
+const tapBtn = document.getElementById('tapBtn');
+const halveBtn = document.getElementById('halveBtn');
+const doubleBtn = document.getElementById('doubleBtn');
+const resetBtn = document.getElementById('resetBtn');
+const bpmEl = document.getElementById('bpm');
+const rateEl = document.getElementById('rate');
+const countEl = document.getElementById('count');
+const statusEl = document.getElementById('status');
+
+/*** Tap logic ***/
+let taps = [];          // seconds (performance.now()/1000)
+let lastBpm = null;     // for light smoothing
+
+function nowSec(){ return performance.now() / 1000; }
+
+function resetTaps() {
+  taps = [];
+  lastBpm = null;
+  bpmEl.textContent = '—';
+  rateEl.textContent = '1.00';
+  countEl.textContent = '0';
+  anim.playbackRate = 1.0;
+}
+
+function computeBpmFromTaps() {
+  if (taps.length < 2) return null;
+  // use the last N taps
+  const recent = taps.slice(-MAX_TAPS);
+  // turn into intervals
+  const intervals = [];
+  for (let i=1; i<recent.length; i++) {
+    const dt = recent[i] - recent[i-1];
+    if (dt > 0) intervals.push(dt);
+  }
+  if (intervals.length < 1) return null;
+
+  // filter by plausible BPM range
+  const minI = 60 / MAX_BPM;
+  const maxI = 60 / MIN_BPM;
+  const filtered = intervals.filter(dt => dt >= minI && dt <= maxI);
+  if (filtered.length < 1) return null;
+
+  // robust average: trimmed mean
+  filtered.sort((a,b)=>a-b);
+  const start = Math.min(TRIM, Math.max(0, filtered.length-1));
+  const end   = filtered.length - Math.min(TRIM, Math.max(0, filtered.length-1));
+  const trimmed = filtered.slice(start, end);
+  const mean = trimmed.reduce((s,v)=>s+v,0) / trimmed.length;
+
+  const bpm = 60 / mean;
+  return bpm;
+}
+
+function applyBpm(bpm) {
+  // light smoothing to avoid jitter between taps
+  if (lastBpm == null) lastBpm = bpm;
+  lastBpm = lastBpm + 0.25 * (bpm - lastBpm);
+
+  const rate = Math.max(0.1, Math.min(2.0, lastBpm / DEFAULT_BPM));
+  anim.playbackRate = rate;
+
+  bpmEl.textContent = lastBpm.toFixed(1);
+  rateEl.textContent = rate.toFixed(2);
+  countEl.textContent = Math.min(taps.length, MAX_TAPS);
+}
+
+function handleTap() {
+  const t = nowSec();
+  const last = taps.length ? taps[taps.length - 1] : null;
+  // if idle too long, start a new series
+  if (last && (t - last) > IDLE_RESET_SEC) {
+    taps = [t];
+  } else {
+    taps.push(t);
+  }
+
+  const bpm = computeBpmFromTaps();
+  if (bpm) {
+    applyBpm(bpm);
+    statusEl.textContent = 'Great—keep tapping to refine. Use ½× / 2× if needed.';
+  } else if (taps.length === 1) {
+    statusEl.textContent = 'Tap again to set the tempo.';
+  }
+}
+
+/*** Buttons & keys ***/
+tapBtn.addEventListener('click', handleTap);
+resetBtn.addEventListener('click', resetTaps);
+halveBtn.addEventListener('click', () => {
+  // halve current BPM (use lastBpm or default)
+  const base = lastBpm || DEFAULT_BPM;
+  applyBpm(base / 2);
+});
+doubleBtn.addEventListener('click', () => {
+  const base = lastBpm || DEFAULT_BPM;
+  applyBpm(base * 2);
+});
+
+// Spacebar tapping
+document.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' && !e.repeat) {
+    e.preventDefault();
+    handleTap();
+  }
+});
+
+// Keep video autoplay-happy on first user gesture
+document.addEventListener('click', () => { anim.muted = true; }, { once:true });
+
+// init
+resetTaps();
+</script>
+</body>
+</html>
