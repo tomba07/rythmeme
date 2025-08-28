@@ -8,8 +8,10 @@ const BUFFER_DURATION = 10; // Seconds for BPM update
 const CHUNK_SIZE = 1024;
 const CHANNELS = 1;
 const STABLE_COUNT = 3; // Consistent readings for adjustment
-const VARIANCE_THRESHOLD = 2; // Variance threshold for stable playback rate
-const TOGGLE_INTERVAL = 30000; // Toggle video every 30 seconds
+const VARIANCE_THRESHOLD = 5; // Variance threshold for stable playback rate
+const BPM_AVERAGE_COUNT = 3; // Number of BPM readings to average
+const BEATS_PER_BAR = 4; // Assuming 4/4 time
+const BARS_PER_TOGGLE = 2; // Toggle video after 2 bars
 
 // Define multiple videos with their paths and default BPMs
 const VIDEOS = [
@@ -75,8 +77,10 @@ async function init() {
         console.log(`Raw BPM detected: ${bpm}`); // Debug raw BPM
 
         bpmHistory.push(bpm);
-        if (bpmHistory.length > 5) bpmHistory = bpmHistory.slice(-5);
+        if (bpmHistory.length > BPM_AVERAGE_COUNT) bpmHistory = bpmHistory.slice(-BPM_AVERAGE_COUNT);
         const avgBpm = bpmHistory.reduce((a, b) => a + b, 0) / bpmHistory.length;
+
+        console.log(`Average BPM: ${avgBpm.toFixed(2)}, BPM History: ${bpmHistory}`); // Debug BPM history
 
         const currentDefaultBpm = VIDEOS[currentVideoIndex].defaultBpm;
         status.textContent = `Detected BPM: ${avgBpm.toFixed(2)} (Speed: ${(avgBpm / currentDefaultBpm).toFixed(2)}x) - Video: ${VIDEOS[currentVideoIndex].path}`;
@@ -85,10 +89,10 @@ async function init() {
         if (bpm > 0 && !isVideoLoaded) {
           console.log('Initial BPM detected, starting video...');
           loadVideo(currentVideoIndex);
-          toggleTimer = setInterval(toggleVideo, TOGGLE_INTERVAL); // Start video toggle timer
+          scheduleVideoToggle(avgBpm); // Schedule first toggle
         }
 
-        // Adjust playback rate if stable BPM
+        // Adjust playback rate
         if (bpmHistory.length >= STABLE_COUNT) {
           const recent = bpmHistory.slice(-STABLE_COUNT);
           const variance = Math.max(...recent) - Math.min(...recent);
@@ -96,7 +100,17 @@ async function init() {
           if (variance <= VARIANCE_THRESHOLD && avgBpm > 0) {
             const speedFactor = avgBpm / currentDefaultBpm;
             video.playbackRate = speedFactor;
-            console.log(`Video playback rate set to: ${speedFactor}`);
+            console.log(`Stable BPM detected, video playback rate set to: ${speedFactor}`);
+          } else if (avgBpm > 0) {
+            // Fallback: Use latest BPM if variance is slightly high
+            const speedFactor = avgBpm / currentDefaultBpm;
+            video.playbackRate = speedFactor;
+            console.log(`Using latest BPM (variance ${variance} > ${VARIANCE_THRESHOLD}), video playback rate set to: ${speedFactor}`);
+          }
+
+          // Schedule next video toggle based on current BPM
+          if (isVideoLoaded) {
+            scheduleVideoToggle(avgBpm);
           }
         }
 
@@ -144,9 +158,20 @@ function toggleVideo() {
   video.playbackRate = 1; // Reset speed initially
 }
 
+function scheduleVideoToggle(bpm) {
+  // Clear existing timer to avoid overlaps
+  if (toggleTimer) {
+    clearTimeout(toggleTimer);
+  }
+  // Calculate duration of 2 bars (8 beats in 4/4 time) in milliseconds
+  const barDurationMs = (BARS_PER_TOGGLE * BEATS_PER_BAR / bpm) * 60 * 1000;
+  console.log(`Scheduling video toggle in ${barDurationMs.toFixed(2)}ms for BPM: ${bpm}`);
+  toggleTimer = setTimeout(toggleVideo, barDurationMs);
+}
+
 init();
 
 // Cleanup on exit (optional, for app close)
 window.addEventListener('beforeunload', () => {
-  if (toggleTimer) clearInterval(toggleTimer);
+  if (toggleTimer) clearTimeout(toggleTimer);
 });
