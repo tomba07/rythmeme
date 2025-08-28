@@ -8,11 +8,16 @@
         padding: 0;
         overflow: hidden;
         background: black;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        height: 100vh;
       }
       #video {
         width: 100vw;
         height: 100vh;
         object-fit: cover;
+        display: none; /* Hidden until BPM is detected */
       }
       #status {
         position: absolute;
@@ -22,11 +27,41 @@
         color: white;
         z-index: 10;
       }
+      #loading {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        color: white;
+        font-size: 24px;
+        position: absolute;
+        z-index: 10;
+      }
+      .loader {
+        border: 4px solid #f3f3f3;
+        border-top: 4px solid #3498db;
+        border-radius: 50%;
+        width: 40px;
+        height: 40px;
+        animation: spin 1s linear infinite;
+        margin-right: 10px;
+      }
+      @keyframes spin {
+        0% {
+          transform: rotate(0deg);
+        }
+        100% {
+          transform: rotate(360deg);
+        }
+      }
     </style>
   </head>
   <body>
+    <div id="loading">
+      <div class="loader"></div>
+      Detecting BPM...
+    </div>
     <video id="video" loop>
-      <source src="video2.mp4" type="video/mp4" />
+      <source src="" type="video/mp4" />
     </video>
     <p id="status">Listening for BPM... (Default speed: 1x)</p>
     <script type="module" src="renderer.js"></script>

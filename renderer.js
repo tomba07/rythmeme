@@ -5,6 +5,7 @@ const ipcRenderer = require("electron").ipcRenderer;
 const BUFFER_DURATION = 10; // Seconds for BPM update
 const STABLE_COUNT = 3; // Consistent readings for adjustment
 const TOGGLE_INTERVAL = 30000; // Toggle video every 30 seconds (adjust as needed)
+const VARIANCE_THRESHOLD = 2; // Variance threshold for stable playback rate
 
 // Define multiple videos with their paths and default BPMs
 const VIDEOS = [
@@ -15,6 +16,7 @@ const VIDEOS = [
 
 const video = document.getElementById("video");
 const status = document.getElementById("status");
+const loading = document.getElementById("loading");
 
 let essentia;
 let audioContext;
@@ -24,6 +26,7 @@ let audioBuffer = []; // Buffer for audio frames
 let bpmHistory = []; // For averaging
 let currentVideoIndex = Math.floor(Math.random() * VIDEOS.length); // Start with random video
 let toggleTimer;
+let isVideoLoaded = false; // Track if video has been loaded
 
 async function init() {
   essentia = new Essentia(EssentiaWASM);
@@ -35,6 +38,7 @@ async function init() {
     if (!granted) {
       status.textContent =
         "Microphone access denied. Grant in System Settings > Privacy & Security > Microphone, then restart app.";
+      loading.style.display = "none";
       return;
     }
 
@@ -48,14 +52,10 @@ async function init() {
     source.connect(processor);
     processor.connect(audioContext.destination);
     status.textContent = "Listening... Play music near mic.";
-
-    // Load initial video
-    loadVideo(currentVideoIndex);
-
-    // Set timer to toggle video randomly
-    toggleTimer = setInterval(toggleVideo, TOGGLE_INTERVAL);
   } catch (err) {
     status.textContent = `Error: ${err.message}`;
+    loading.style.display = "none";
+    console.error("Initialization error:", err);
   }
 }
 
@@ -63,7 +63,10 @@ function loadVideo(index) {
   const videoSrc = VIDEOS[index].path;
   video.src = videoSrc;
   video.load();
-  video.play(); // Autoplay after load
+  video.style.display = "block"; // Show video
+  loading.style.display = "none"; // Hide loading indicator
+  video.play().catch((err) => console.error("Video playback error:", err)); // Autoplay with error handling
+  isVideoLoaded = true;
   console.log(`Loaded video: ${videoSrc} (Default BPM: ${VIDEOS[index].defaultBpm})`);
 }
 
@@ -96,22 +99,35 @@ function processAudio(event) {
     const result = essentia.RhythmExtractor2013(audioVector);
     const bpm = result.bpm;
 
+    console.log(`Raw BPM detected: ${bpm}`); // Debug raw BPM
+
     bpmHistory.push(bpm);
     if (bpmHistory.length > 5) bpmHistory = bpmHistory.slice(-5);
     const avgBpm = bpmHistory.reduce((a, b) => a + b, 0) / bpmHistory.length;
+
+    console.log(`Average BPM: ${avgBpm.toFixed(2)}, BPM History: ${bpmHistory}`); // Debug BPM history
 
     const currentDefaultBpm = VIDEOS[currentVideoIndex].defaultBpm;
     status.textContent = `Detected BPM: ${avgBpm.toFixed(2)} (Speed: ${(avgBpm / currentDefaultBpm).toFixed(
       2
     )}x) - Video: ${VIDEOS[currentVideoIndex].path}`;
 
-    // Check stability and adjust video speed
+    // Load video on first valid BPM detection
+    if (bpm > 0 && !isVideoLoaded) {
+      console.log("Initial BPM detected, loading video...");
+      loadVideo(currentVideoIndex);
+      toggleTimer = setInterval(toggleVideo, TOGGLE_INTERVAL); // Start video toggle timer
+    }
+
+    // Adjust video speed if stable BPM is detected
     if (bpmHistory.length >= STABLE_COUNT) {
       const recent = bpmHistory.slice(-STABLE_COUNT);
       const variance = Math.max(...recent) - Math.min(...recent);
-      if (variance <= 1) {
+      console.log(`BPM Variance: ${variance}`); // Debug variance
+      if (variance <= VARIANCE_THRESHOLD && avgBpm > 0) {
         const speedFactor = avgBpm / currentDefaultBpm;
         video.playbackRate = speedFactor;
+        console.log(`Video playback rate set to: ${speedFactor}`);
       }
     }
 
