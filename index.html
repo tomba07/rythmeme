@@ -2,10 +2,30 @@
 <html>
   <head>
     <title>BPM-Synced Video</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        background: black;
+      }
+      #video {
+        width: 100vw;
+        height: 100vh;
+        object-fit: cover;
+      }
+      #status {
+        position: absolute;
+        bottom: 10px;
+        left: 10px;
+        font-size: 12px;
+        color: white;
+        z-index: 10;
+      }
+    </style>
   </head>
   <body>
-    <h1>Live BPM-Synced Video</h1>
-    <video id="video" controls autoplay loop width="640" height="360">
+    <video id="video" loop>
       <source src="video2.mp4" type="video/mp4" />
     </video>
     <p id="status">Listening for BPM... (Default speed: 1x)</p>
