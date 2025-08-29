@@ -19,9 +19,10 @@ const METRONOME_DURATION = 0.05; // Seconds for metronome click
 
 // Define multiple videos with their paths and default BPMs
 const VIDEOS = [
-  { path: "video1.mp4", defaultBpm: 120 }, // Replace with actual path and BPM
-  { path: "video2.mp4", defaultBpm: 138 }, // Example BPMs
-  { path: "video3.mp4", defaultBpm: 123 }
+  { path: "video1.mp4", defaultBpm: 120 },
+  { path: "video2.mp4", defaultBpm: 138 },
+  { path: "video3.mp4", defaultBpm: 123 },
+  { path: "video4.mp4", defaultBpm: 176 }
 ];
 
 const video = document.getElementById("video");
