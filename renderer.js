@@ -11,7 +11,7 @@ const STABLE_COUNT = 3; // Consistent readings for adjustment
 const VARIANCE_THRESHOLD = 5; // Variance threshold for stable playback rate
 const BPM_AVERAGE_COUNT = 3; // Number of BPM readings to average
 const BEATS_PER_BAR = 4; // Assuming 4/4 time
-const BARS_PER_TOGGLE = 2; // Toggle video after 2 bars
+const BARS_PER_TOGGLE = 4; // Toggle video after 2 bars
 const DEV_BPM_INTERVAL = 20000; // Toggle simulated BPM every 20 seconds
 const SIMULATED_BPMS = [120, 128, 140, 160]; // Common BPMs for dev mode
 
