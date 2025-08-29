@@ -3,13 +3,13 @@ const ipcRenderer = require("electron").ipcRenderer;
 const mic = require("mic");
 
 // Configuration
-const SAMPLE_RATE = 44100;
-const BUFFER_DURATION = 10; // Seconds for BPM update
-const CHUNK_SIZE = 1024;
+const SAMPLE_RATE = 22050; // Reduced for CPU optimization
+const BUFFER_DURATION = 15; // Increased for less frequent processing
+const CHUNK_SIZE = 4096; // Increased for less frequent processing
 const CHANNELS = 1;
 const STABLE_COUNT = 3; // Consistent readings for adjustment
-const VARIANCE_THRESHOLD = 5; // Variance threshold for stable playback rate
-const BPM_AVERAGE_COUNT = 3; // Number of BPM readings to average
+const VARIANCE_THRESHOLD = 2; // Variance threshold for stable playback rate
+const BPM_AVERAGE_COUNT = 5; // Number of BPM readings to average
 const BEATS_PER_BAR = 4; // Assuming 4/4 time
 const BARS_PER_TOGGLE = 4; // Toggle video every 4 bars
 const DEV_BPM_INTERVAL = 20000; // Toggle simulated BPM every 20 seconds
@@ -42,10 +42,23 @@ let devMode = new URLSearchParams(window.location.search).get("dev") === "true";
 let currentSimulatedBpmIndex = 0; // For cycling through SIMULATED_BPMS
 let bpmToggleTimer; // For dev mode BPM cycling
 let currentSimulatedBpm = SIMULATED_BPMS[currentSimulatedBpmIndex]; // Track current simulated BPM
+let videoCache = new Map(); // Cache for preloaded video blobs
 
 async function init() {
+  // Preload videos using fetch to cache blobs
+  await Promise.all(
+    VIDEOS.map(async (vid) => {
+      try {
+        const response = await fetch(vid.path);
+        const blob = await response.blob();
+        videoCache.set(vid.path, URL.createObjectURL(blob));
+      } catch (err) {
+        console.error(`Failed to preload video ${vid.path}:`, err);
+      }
+    })
+  );
+
   if (devMode) {
-    console.log("Running in development mode with simulated BPMs");
     status.textContent = "Dev mode: Simulating BPM...";
     audioContext = new (window.AudioContext || window.webkitAudioContext)();
     startMetronome(currentSimulatedBpm); // Start metronome with initial BPM
@@ -62,6 +75,7 @@ async function init() {
       status.textContent =
         "Microphone access denied. Grant in System Settings > Privacy & Security > Microphone, then restart app.";
       loading.style.display = "none";
+      console.error("Microphone access denied");
       return;
     }
 
@@ -81,10 +95,6 @@ async function init() {
       const inputData = new Float32Array(data.buffer);
       audioBuffer.push(...inputData);
 
-      // Debug: Check if audio data is non-zero
-      const maxAmp = Math.max(...inputData);
-      console.log(`Max audio amplitude: ${maxAmp}`); // Should show varying values if capturing
-
       // Process when buffer is full
       if (audioBuffer.length >= BUFFER_DURATION * SAMPLE_RATE) {
         const audioSlice = new Float32Array(audioBuffer.slice(0, BUFFER_DURATION * SAMPLE_RATE));
@@ -93,8 +103,10 @@ async function init() {
         const result = essentia.RhythmExtractor2013(audioVector);
         const bpm = result.bpm;
 
-        console.log(`Raw BPM detected: ${bpm}`); // Debug raw BPM
         processBpm(bpm);
+
+        // Slide buffer
+        audioBuffer = audioBuffer.slice(audioBuffer.length / 2);
       }
     });
 
@@ -125,7 +137,6 @@ function playMetronomeClick() {
   gainNode.connect(audioContext.destination);
   oscillator.start(audioContext.currentTime);
   oscillator.stop(audioContext.currentTime + METRONOME_DURATION);
-  console.log("Metronome click played");
 }
 
 function startMetronome(bpm) {
@@ -138,8 +149,6 @@ function processBpm(bpm) {
   if (bpmHistory.length > BPM_AVERAGE_COUNT) bpmHistory = bpmHistory.slice(-BPM_AVERAGE_COUNT);
   const avgBpm = bpmHistory.reduce((a, b) => a + b, 0) / bpmHistory.length;
 
-  console.log(`Average BPM: ${avgBpm.toFixed(2)}, BPM History: ${bpmHistory}`); // Debug BPM history
-
   const currentDefaultBpm = VIDEOS[currentVideoIndex].defaultBpm;
   status.textContent = `Detected BPM: ${avgBpm.toFixed(2)} (Speed: ${(avgBpm / currentDefaultBpm).toFixed(
     2
@@ -147,40 +156,28 @@ function processBpm(bpm) {
 
   // Start video on first valid BPM
   if (bpm > 0 && !isVideoLoaded) {
-    console.log("Initial BPM detected, starting video...");
     loadVideo(currentVideoIndex);
     scheduleVideoToggle(avgBpm);
+    isVideoLoaded = true;
   }
 
   // Adjust playback rate
   if (bpmHistory.length >= STABLE_COUNT) {
     const recent = bpmHistory.slice(-STABLE_COUNT);
     const variance = Math.max(...recent) - Math.min(...recent);
-    console.log(`BPM Variance: ${variance}`); // Debug variance
     let speedFactor;
     if (variance <= VARIANCE_THRESHOLD && avgBpm > 0) {
       speedFactor = avgBpm / currentDefaultBpm;
-      console.log(`Stable BPM detected, video playback rate set to: ${speedFactor}`);
     } else if (avgBpm > 0) {
-      // Fallback: Use latest BPM
       speedFactor = avgBpm / currentDefaultBpm;
-      console.log(
-        `Using latest BPM (variance ${variance} > ${VARIANCE_THRESHOLD}), video playback rate set to: ${speedFactor}`
-      );
     }
     video.playbackRate = speedFactor;
-
-    // Schedule next video toggle
-    if (isVideoLoaded) {
-      scheduleVideoToggle(avgBpm);
-    }
   }
 }
 
 function simulateBpm() {
   const bpm = SIMULATED_BPMS[currentSimulatedBpmIndex];
-  currentSimulatedBpm = bpm; // Update current simulated BPM
-  console.log(`Simulating BPM: ${bpm}`);
+  currentSimulatedBpm = bpm;
   processBpm(bpm);
 
   // Restart metronome with new BPM
@@ -196,14 +193,12 @@ function simulateBpm() {
 }
 
 function loadVideo(index) {
-  const videoSrc = VIDEOS[index].path;
+  const videoSrc = videoCache.get(VIDEOS[index].path) || VIDEOS[index].path;
   video.src = videoSrc;
   video.load();
   video.style.display = "block"; // Show video
   loading.style.display = "none"; // Hide loading indicator
-  video.play().catch((err) => console.error("Video playback error:", err)); // Autoplay with error handling
-  isVideoLoaded = true;
-  console.log(`Loaded video: ${videoSrc} (Default BPM: ${VIDEOS[index].defaultBpm})`);
+  video.play().catch((err) => console.error("Video playback error:", err));
 }
 
 function toggleVideo() {
@@ -216,10 +211,14 @@ function toggleVideo() {
   loadVideo(currentVideoIndex);
   // Reset BPM history for fresh sync
   bpmHistory = [];
-  video.playbackRate = 1; // Reset speed initially
-  // Reschedule toggle based on current average or simulated BPM
+  // Set playback rate immediately based on current average or simulated BPM
   const avgBpm =
     bpmHistory.length > 0 ? bpmHistory.reduce((a, b) => a + b, 0) / bpmHistory.length : currentSimulatedBpm;
+  const currentDefaultBpm = VIDEOS[currentVideoIndex].defaultBpm;
+  const speedFactor = avgBpm / currentDefaultBpm;
+  video.playbackRate = speedFactor;
+  console.log(`Video toggled, playback rate set to: ${speedFactor}`);
+  // Reschedule toggle based on current average or simulated BPM
   scheduleVideoToggle(avgBpm);
 }
 
@@ -230,7 +229,6 @@ function scheduleVideoToggle(bpm) {
   }
   // Calculate duration of 4 bars (16 beats in 4/4 time) in milliseconds
   const barDurationMs = ((BARS_PER_TOGGLE * BEATS_PER_BAR) / bpm) * 60 * 1000;
-  console.log(`Scheduling video toggle in ${barDurationMs.toFixed(2)}ms for BPM: ${bpm}`);
   toggleTimer = setTimeout(toggleVideo, barDurationMs);
 }
 
@@ -242,7 +240,6 @@ function scheduleMetronome(bpm) {
   }
   // Calculate beat duration in milliseconds
   const beatDurationMs = 60000 / bpm;
-  console.log(`Scheduling metronome in ${beatDurationMs.toFixed(2)}ms for BPM: ${bpm}`);
   metronomeTimer = setTimeout(() => {
     playMetronomeClick();
     scheduleMetronome(bpm); // Reschedule immediately for continuous clicks
@@ -257,4 +254,7 @@ window.addEventListener("beforeunload", () => {
   if (bpmToggleTimer) clearTimeout(bpmToggleTimer);
   if (metronomeTimer) clearTimeout(metronomeTimer);
   if (audioContext) audioContext.close();
+  // Clean up video cache URLs
+  videoCache.forEach((url) => URL.revokeObjectURL(url));
+  videoCache.clear();
 });
