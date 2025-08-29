@@ -22,7 +22,9 @@ const VIDEOS = [
   { path: "video1.mp4", defaultBpm: 120 },
   { path: "video2.mp4", defaultBpm: 138 },
   { path: "video3.mp4", defaultBpm: 123 },
-  { path: "video4.mp4", defaultBpm: 176 }
+  { path: "video4.mp4", defaultBpm: 176 },
+  { path: "video5.mp4", defaultBpm: 113 },
+  { path: "video6.mp4", defaultBpm: 136 },
 ];
 
 const video = document.getElementById("video");
