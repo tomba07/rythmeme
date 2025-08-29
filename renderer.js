@@ -43,6 +43,7 @@ let currentSimulatedBpmIndex = 0; // For cycling through SIMULATED_BPMS
 let bpmToggleTimer; // For dev mode BPM cycling
 let currentSimulatedBpm = SIMULATED_BPMS[currentSimulatedBpmIndex]; // Track current simulated BPM
 let videoCache = new Map(); // Cache for preloaded video blobs
+let lastKnownBpm = null; // Store last valid BPM for immediate use
 
 async function init() {
   // Preload videos using fetch to cache blobs
@@ -82,7 +83,7 @@ async function init() {
     micInstance = mic({
       rate: SAMPLE_RATE.toString(),
       channels: CHANNELS.toString(),
-      debug: false,
+      debug: true,
       exitOnSilence: 0,
       fileType: "raw",
       bitwidth: "32",
@@ -100,10 +101,14 @@ async function init() {
         const audioSlice = new Float32Array(audioBuffer.slice(0, BUFFER_DURATION * SAMPLE_RATE));
         const audioVector = essentia.arrayToVector(audioSlice);
 
-        const result = essentia.RhythmExtractor2013(audioVector);
-        const bpm = result.bpm;
-
-        processBpm(bpm);
+        try {
+          const result = essentia.RhythmExtractor2013(audioVector);
+          console.log(`Raw BPM from Essentia: ${result.bpm}`);
+          const bpm = result.bpm;
+          processBpm(bpm);
+        } catch (err) {
+          console.error("Error in RhythmExtractor2013:", err);
+        }
 
         // Slide buffer
         audioBuffer = audioBuffer.slice(audioBuffer.length / 2);
@@ -145,14 +150,23 @@ function startMetronome(bpm) {
 }
 
 function processBpm(bpm) {
+  // Filter out unrealistic BPM values
+  if (bpm < 60 || bpm > 200 || !Number.isFinite(bpm)) {
+    console.warn(`Ignoring BPM: ${bpm} (out of range or non-finite)`);
+    return;
+  }
+
   bpmHistory.push(bpm);
   if (bpmHistory.length > BPM_AVERAGE_COUNT) bpmHistory = bpmHistory.slice(-BPM_AVERAGE_COUNT);
   const avgBpm = bpmHistory.reduce((a, b) => a + b, 0) / bpmHistory.length;
+  lastKnownBpm = avgBpm; // Store last valid BPM
 
-  const currentDefaultBpm = VIDEOS[currentVideoIndex].defaultBpm;
+  const currentDefaultBpm = VIDEOS[currentVideoIndex].defaultBpm || 120;
   status.textContent = `Detected BPM: ${avgBpm.toFixed(2)} (Speed: ${(avgBpm / currentDefaultBpm).toFixed(
     2
   )}x) - Video: ${VIDEOS[currentVideoIndex].path}`;
+
+  console.log(`Processing BPM: ${bpm}, Avg BPM: ${avgBpm}, Default BPM: ${currentDefaultBpm}`);
 
   // Start video on first valid BPM
   if (bpm > 0 && !isVideoLoaded) {
@@ -161,17 +175,18 @@ function processBpm(bpm) {
     isVideoLoaded = true;
   }
 
-  // Adjust playback rate
-  if (bpmHistory.length >= STABLE_COUNT) {
-    const recent = bpmHistory.slice(-STABLE_COUNT);
-    const variance = Math.max(...recent) - Math.min(...recent);
-    let speedFactor;
-    if (variance <= VARIANCE_THRESHOLD && avgBpm > 0) {
-      speedFactor = avgBpm / currentDefaultBpm;
-    } else if (avgBpm > 0) {
-      speedFactor = avgBpm / currentDefaultBpm;
+  // Adjust playback rate if we have enough data
+  if (avgBpm > 0 && Number.isFinite(avgBpm) && Number.isFinite(currentDefaultBpm)) {
+    const speedFactor = avgBpm / currentDefaultBpm;
+    const clampedSpeed = Number.isFinite(speedFactor) ? Math.max(0.5, Math.min(2, speedFactor)) : 1;
+    try {
+      video.playbackRate = clampedSpeed;
+      console.log(`Set playbackRate to ${clampedSpeed}, actual: ${video.playbackRate}`);
+    } catch (err) {
+      console.error("Error setting playback rate:", err);
     }
-    video.playbackRate = speedFactor;
+  } else {
+    console.warn(`Skipping playback rate update: avgBpm=${avgBpm}, currentDefaultBpm=${currentDefaultBpm}`);
   }
 }
 
@@ -195,9 +210,21 @@ function simulateBpm() {
 function loadVideo(index) {
   const videoSrc = videoCache.get(VIDEOS[index].path) || VIDEOS[index].path;
   video.src = videoSrc;
-  video.load();
   video.style.display = "block"; // Show video
   loading.style.display = "none"; // Hide loading indicator
+
+  // Set initial playback rate immediately using last known BPM
+  const avgBpm = lastKnownBpm || VIDEOS[index].defaultBpm || 120;
+  const currentDefaultBpm = VIDEOS[index].defaultBpm || 120;
+  const speedFactor = avgBpm / currentDefaultBpm;
+  const clampedSpeed = Number.isFinite(speedFactor) ? Math.max(0.5, Math.min(2, speedFactor)) : 1;
+  try {
+    video.playbackRate = clampedSpeed;
+    console.log(`Initial playbackRate set to ${clampedSpeed}, actual: ${video.playbackRate}`);
+  } catch (err) {
+    console.error("Error setting initial playback rate:", err);
+  }
+
   video.play().catch((err) => console.error("Video playback error:", err));
 }
 
@@ -211,14 +238,18 @@ function toggleVideo() {
   loadVideo(currentVideoIndex);
   // Reset BPM history for fresh sync
   bpmHistory = [];
-  // Set playback rate immediately based on current average or simulated BPM
-  const avgBpm =
-    bpmHistory.length > 0 ? bpmHistory.reduce((a, b) => a + b, 0) / bpmHistory.length : currentSimulatedBpm;
-  const currentDefaultBpm = VIDEOS[currentVideoIndex].defaultBpm;
+  // Set playback rate immediately based on last known BPM or default
+  const avgBpm = devMode ? currentSimulatedBpm : lastKnownBpm || VIDEOS[currentVideoIndex].defaultBpm || 120;
+  const currentDefaultBpm = VIDEOS[currentVideoIndex].defaultBpm || 120;
   const speedFactor = avgBpm / currentDefaultBpm;
-  video.playbackRate = speedFactor;
-  console.log(`Video toggled, playback rate set to: ${speedFactor}`);
-  // Reschedule toggle based on current average or simulated BPM
+  const clampedSpeed = Number.isFinite(speedFactor) ? Math.max(0.5, Math.min(2, speedFactor)) : 1;
+  try {
+    video.playbackRate = clampedSpeed;
+    console.log(`Video toggled, playbackRate set to ${clampedSpeed}, actual: ${video.playbackRate}`);
+  } catch (err) {
+    console.error("Error setting playback rate after toggle:", err);
+  }
+  // Reschedule toggle based on current average or default BPM
   scheduleVideoToggle(avgBpm);
 }
 
@@ -229,7 +260,7 @@ function scheduleVideoToggle(bpm) {
   }
   // Calculate duration of 4 bars (16 beats in 4/4 time) in milliseconds
   const barDurationMs = ((BARS_PER_TOGGLE * BEATS_PER_BAR) / bpm) * 60 * 1000;
-  toggleTimer = setTimeout(toggleVideo, barDurationMs);
+  toggleTimer = setTimeout(toggleVideo, Number.isFinite(barDurationMs) ? barDurationMs : 10000); // Fallback to 10s
 }
 
 function scheduleMetronome(bpm) {
@@ -240,10 +271,13 @@ function scheduleMetronome(bpm) {
   }
   // Calculate beat duration in milliseconds
   const beatDurationMs = 60000 / bpm;
-  metronomeTimer = setTimeout(() => {
-    playMetronomeClick();
-    scheduleMetronome(bpm); // Reschedule immediately for continuous clicks
-  }, beatDurationMs);
+  metronomeTimer = setTimeout(
+    () => {
+      playMetronomeClick();
+      scheduleMetronome(bpm); // Reschedule immediately for continuous clicks
+    },
+    Number.isFinite(beatDurationMs) ? beatDurationMs : 500
+  ); // Fallback to 500ms
 }
 
 init();
