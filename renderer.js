@@ -11,18 +11,11 @@ const STABLE_COUNT = 3; // Consistent readings for adjustment
 const VARIANCE_THRESHOLD = 5; // Variance threshold for stable playback rate
 const BPM_AVERAGE_COUNT = 3; // Number of BPM readings to average
 const BEATS_PER_BAR = 4; // Assuming 4/4 time
-const BARS_PER_TOGGLE = 2; // Toggle video after 2 bars
+const BARS_PER_TOGGLE = 4; // Toggle video every 4 bars
 const DEV_BPM_INTERVAL = 20000; // Toggle simulated BPM every 20 seconds
 const SIMULATED_BPMS = [120, 128, 140, 160]; // Common BPMs for dev mode
-const PULSE_DURATION = 300; // Smoother pulse animation duration in ms
 const METRONOME_FREQUENCY = 440; // Hz for metronome click (A4 note)
 const METRONOME_DURATION = 0.05; // Seconds for metronome click
-const TIME_WARP_PATTERN = [
-  { beat: 1, speed: 1.2 }, // Speed up on beat 1
-  { beat: 2, speed: 0.8 }, // Slow down on beat 2
-  { beat: 3, speed: 1.0 }, // Normal on beat 3
-  { beat: 4, speed: 1.2 } // Speed up on beat 4
-];
 
 // Define multiple videos with their paths and default BPMs
 const VIDEOS = [
@@ -43,18 +36,19 @@ let micInputStream;
 let audioContext; // For metronome in dev mode
 let currentVideoIndex = Math.floor(Math.random() * VIDEOS.length); // Start with random video
 let toggleTimer;
-let pulseTimer;
+let metronomeTimer; // For metronome in dev mode
 let isVideoLoaded = false; // Track if video has started
 let devMode = new URLSearchParams(window.location.search).get("dev") === "true";
 let currentSimulatedBpmIndex = 0; // For cycling through SIMULATED_BPMS
 let bpmToggleTimer; // For dev mode BPM cycling
-let currentBeat = 0; // Track current beat in 4/4 time
+let currentSimulatedBpm = SIMULATED_BPMS[currentSimulatedBpmIndex]; // Track current simulated BPM
 
 async function init() {
   if (devMode) {
     console.log("Running in development mode with simulated BPMs");
     status.textContent = "Dev mode: Simulating BPM...";
     audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    startMetronome(currentSimulatedBpm); // Start metronome with initial BPM
     simulateBpm();
     return;
   }
@@ -134,6 +128,11 @@ function playMetronomeClick() {
   console.log("Metronome click played");
 }
 
+function startMetronome(bpm) {
+  if (!devMode) return;
+  scheduleMetronome(bpm);
+}
+
 function processBpm(bpm) {
   bpmHistory.push(bpm);
   if (bpmHistory.length > BPM_AVERAGE_COUNT) bpmHistory = bpmHistory.slice(-BPM_AVERAGE_COUNT);
@@ -151,56 +150,43 @@ function processBpm(bpm) {
     console.log("Initial BPM detected, starting video...");
     loadVideo(currentVideoIndex);
     scheduleVideoToggle(avgBpm);
-    schedulePulse(avgBpm); // Start pulsing and metronome effect
   }
 
-  // Adjust playback rate with time warp effect
+  // Adjust playback rate
   if (bpmHistory.length >= STABLE_COUNT) {
     const recent = bpmHistory.slice(-STABLE_COUNT);
     const variance = Math.max(...recent) - Math.min(...recent);
     console.log(`BPM Variance: ${variance}`); // Debug variance
     let speedFactor;
     if (variance <= VARIANCE_THRESHOLD && avgBpm > 0) {
-      speedFactor = (avgBpm / currentDefaultBpm) * TIME_WARP_PATTERN[currentBeat % 4].speed;
-      console.log(`Stable BPM detected, video playback rate set to: ${speedFactor} (beat ${(currentBeat % 4) + 1})`);
+      speedFactor = avgBpm / currentDefaultBpm;
+      console.log(`Stable BPM detected, video playback rate set to: ${speedFactor}`);
     } else if (avgBpm > 0) {
-      // Fallback: Use latest BPM with time warp
-      speedFactor = (avgBpm / currentDefaultBpm) * TIME_WARP_PATTERN[currentBeat % 4].speed;
+      // Fallback: Use latest BPM
+      speedFactor = avgBpm / currentDefaultBpm;
       console.log(
-        `Using latest BPM (variance ${variance} > ${VARIANCE_THRESHOLD}), video playback rate set to: ${speedFactor} (beat ${
-          (currentBeat % 4) + 1
-        })`
+        `Using latest BPM (variance ${variance} > ${VARIANCE_THRESHOLD}), video playback rate set to: ${speedFactor}`
       );
     }
     video.playbackRate = speedFactor;
 
-    // Schedule next video toggle and pulse
+    // Schedule next video toggle
     if (isVideoLoaded) {
       scheduleVideoToggle(avgBpm);
-      // Only schedule pulse on downbeat (beat 1), but play metronome on every beat in dev mode
-      if (currentBeat % 4 === 0) {
-        schedulePulse(avgBpm);
-      } else if (devMode) {
-        // Schedule metronome for next beat in dev mode
-        const beatDurationMs = 60000 / avgBpm;
-        pulseTimer = setTimeout(() => {
-          playMetronomeClick();
-          if (isVideoLoaded) {
-            schedulePulse(avgBpm);
-          }
-        }, beatDurationMs);
-      }
     }
   }
-
-  // Increment beat counter
-  currentBeat = (currentBeat + 1) % 4;
 }
 
 function simulateBpm() {
   const bpm = SIMULATED_BPMS[currentSimulatedBpmIndex];
+  currentSimulatedBpm = bpm; // Update current simulated BPM
   console.log(`Simulating BPM: ${bpm}`);
   processBpm(bpm);
+
+  // Restart metronome with new BPM
+  if (devMode) {
+    startMetronome(bpm);
+  }
 
   // Cycle to next BPM
   currentSimulatedBpmIndex = (currentSimulatedBpmIndex + 1) % SIMULATED_BPMS.length;
@@ -228,17 +214,13 @@ function toggleVideo() {
   }
   currentVideoIndex = newIndex;
   loadVideo(currentVideoIndex);
-  // Reset BPM history and beat counter on toggle for fresh sync
+  // Reset BPM history for fresh sync
   bpmHistory = [];
-  currentBeat = 0;
   video.playbackRate = 1; // Reset speed initially
-  // Reschedule toggle and pulse based on current average BPM
+  // Reschedule toggle based on current average or simulated BPM
   const avgBpm =
-    bpmHistory.length > 0
-      ? bpmHistory.reduce((a, b) => a + b, 0) / bpmHistory.length
-      : SIMULATED_BPMS[currentSimulatedBpmIndex];
+    bpmHistory.length > 0 ? bpmHistory.reduce((a, b) => a + b, 0) / bpmHistory.length : currentSimulatedBpm;
   scheduleVideoToggle(avgBpm);
-  schedulePulse(avgBpm);
 }
 
 function scheduleVideoToggle(bpm) {
@@ -246,39 +228,25 @@ function scheduleVideoToggle(bpm) {
   if (toggleTimer) {
     clearTimeout(toggleTimer);
   }
-  // Calculate duration of 2 bars (8 beats in 4/4 time) in milliseconds
+  // Calculate duration of 4 bars (16 beats in 4/4 time) in milliseconds
   const barDurationMs = ((BARS_PER_TOGGLE * BEATS_PER_BAR) / bpm) * 60 * 1000;
   console.log(`Scheduling video toggle in ${barDurationMs.toFixed(2)}ms for BPM: ${bpm}`);
   toggleTimer = setTimeout(toggleVideo, barDurationMs);
 }
 
-function schedulePulse(bpm) {
-  // Clear existing pulse timer
-  if (pulseTimer) {
-    clearTimeout(pulseTimer);
+function scheduleMetronome(bpm) {
+  if (!devMode) return;
+  // Clear existing metronome timer
+  if (metronomeTimer) {
+    clearTimeout(metronomeTimer);
   }
-  // Calculate bar duration (4 beats in 4/4 time) in milliseconds for visual pulse
-  const barDurationMs = (BEATS_PER_BAR / bpm) * 60 * 1000;
-  // Use beat duration for metronome in dev mode
+  // Calculate beat duration in milliseconds
   const beatDurationMs = 60000 / bpm;
-  console.log(`Scheduling pulse in ${barDurationMs.toFixed(2)}ms for BPM: ${bpm}`);
-  pulseTimer = setTimeout(
-    () => {
-      // Trigger CSS pulse animation on downbeat
-      video.classList.remove("pulse");
-      void video.offsetWidth; // Force reflow to restart animation
-      video.classList.add("pulse");
-      // Play metronome click in dev mode
-      if (devMode) {
-        playMetronomeClick();
-      }
-      // Reschedule pulse if video is still loaded
-      if (isVideoLoaded) {
-        schedulePulse(bpm);
-      }
-    },
-    devMode ? beatDurationMs : barDurationMs - PULSE_DURATION
-  );
+  console.log(`Scheduling metronome in ${beatDurationMs.toFixed(2)}ms for BPM: ${bpm}`);
+  metronomeTimer = setTimeout(() => {
+    playMetronomeClick();
+    scheduleMetronome(bpm); // Reschedule immediately for continuous clicks
+  }, beatDurationMs);
 }
 
 init();
@@ -287,6 +255,6 @@ init();
 window.addEventListener("beforeunload", () => {
   if (toggleTimer) clearTimeout(toggleTimer);
   if (bpmToggleTimer) clearTimeout(bpmToggleTimer);
-  if (pulseTimer) clearTimeout(pulseTimer);
+  if (metronomeTimer) clearTimeout(metronomeTimer);
   if (audioContext) audioContext.close();
 });
