@@ -19,7 +19,9 @@ function createWindow() {
     }
   });
 
-  win.loadFile("index.html");
+  // Load index.html with ?dev=true if in dev mode
+  const devMode = process.argv.includes("--dev");
+  win.loadFile("index.html", { query: { dev: devMode ? "true" : "false" } });
 }
 
 app.whenReady().then(createWindow);
