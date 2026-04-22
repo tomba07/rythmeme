@@ -12,12 +12,24 @@ const METRONOME_FREQUENCY = 440;
 const METRONOME_DURATION = 0.05;
 
 const VIDEOS = [
-  { path: "video1.mp4", defaultBpm: 120 },
-  { path: "video2.mp4", defaultBpm: 138 },
-  { path: "video3.mp4", defaultBpm: 123 },
-  { path: "video4.mp4", defaultBpm: 176 },
-  { path: "video5.mp4", defaultBpm: 113 },
-  { path: "video6.mp4", defaultBpm: 136 }
+  { path: "batmanrobin.mp4", defaultBpm: 122 },
+  { path: "bulma.mp4", defaultBpm: 118 },
+  { path: "cardance.mp4", defaultBpm: 126 },
+  { path: "drake.mp4", defaultBpm: 124 },
+  { path: "joker.mp4", defaultBpm: 94 },
+  { path: "monkey.mp4", defaultBpm: 140 },
+  { path: "peterparker.mp4", defaultBpm: 184 },
+  { path: "pingu.mp4", defaultBpm: 106 },
+  { path: "pingu2.mp4", defaultBpm: 128 },
+  { path: "pingu3.mp4", defaultBpm: 110 },
+  { path: "toothless.mp4", defaultBpm: 136 },
+  { path: "vader.mp4", defaultBpm: 136 },
+  { path: "dogdrum.mp4", defaultBpm: 120 },
+  { path: "gandalf.mp4", defaultBpm: 138 },
+  { path: "aurafarm.mp4", defaultBpm: 123 },
+  { path: "carlton.mp4", defaultBpm: 176 },
+  { path: "kid1.mp4", defaultBpm: 113 },
+  { path: "kid2.mp4", defaultBpm: 136 },
 ];
 
 const video = document.getElementById("video");
@@ -44,7 +56,8 @@ let currentSimulatedBpm = SIMULATED_BPMS[currentSimulatedBpmIndex];
 let videoCache = new Map();
 let lastKnownBpm = null;
 
-const devMode = new URLSearchParams(window.location.search).get("dev") === "true";
+const devMode =
+  new URLSearchParams(window.location.search).get("dev") === "true";
 
 async function init() {
   startButton.disabled = true;
@@ -59,7 +72,7 @@ async function init() {
 
     if (devMode) {
       audioContext = new (window.AudioContext || window.webkitAudioContext)({
-        sampleRate: TARGET_SAMPLE_RATE
+        sampleRate: TARGET_SAMPLE_RATE,
       });
       await audioContext.resume();
       enterListeningState("Dev mode: Simulating BPM...");
@@ -70,7 +83,7 @@ async function init() {
 
     await startMicrophonePipeline();
     enterListeningState(
-      `Listening... Play music near your mic. Audio sample rate: ${audioContext.sampleRate} Hz`
+      `Listening... Play music near your mic. Audio sample rate: ${audioContext.sampleRate} Hz`,
     );
   } catch (error) {
     console.error("Initialization error:", error);
@@ -78,7 +91,8 @@ async function init() {
     loading.style.display = "none";
     startButton.disabled = false;
     startButton.textContent = "Try again";
-    helperText.textContent = "If mic access was blocked, allow it in the browser and retry.";
+    helperText.textContent =
+      "If mic access was blocked, allow it in the browser and retry.";
   }
 }
 
@@ -92,7 +106,7 @@ async function preloadVideos() {
       } catch (error) {
         console.error(`Failed to preload video ${vid.path}:`, error);
       }
-    })
+    }),
   );
 }
 
@@ -107,7 +121,7 @@ async function initEssentia() {
 
 async function startMicrophonePipeline() {
   audioContext = new (window.AudioContext || window.webkitAudioContext)({
-    sampleRate: TARGET_SAMPLE_RATE
+    sampleRate: TARGET_SAMPLE_RATE,
   });
   await audioContext.resume();
 
@@ -120,8 +134,8 @@ async function startMicrophonePipeline() {
       channelCount: 1,
       echoCancellation: false,
       noiseSuppression: false,
-      autoGainControl: false
-    }
+      autoGainControl: false,
+    },
   });
 
   mediaSource = audioContext.createMediaStreamSource(mediaStream);
@@ -206,9 +220,15 @@ function playMetronomeClick() {
   const oscillator = audioContext.createOscillator();
   const gainNode = audioContext.createGain();
   oscillator.type = "sine";
-  oscillator.frequency.setValueAtTime(METRONOME_FREQUENCY, audioContext.currentTime);
+  oscillator.frequency.setValueAtTime(
+    METRONOME_FREQUENCY,
+    audioContext.currentTime,
+  );
   gainNode.gain.setValueAtTime(0.5, audioContext.currentTime);
-  gainNode.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + METRONOME_DURATION);
+  gainNode.gain.exponentialRampToValueAtTime(
+    0.001,
+    audioContext.currentTime + METRONOME_DURATION,
+  );
   oscillator.connect(gainNode);
   gainNode.connect(audioContext.destination);
   oscillator.start(audioContext.currentTime);
@@ -234,13 +254,14 @@ function processBpm(bpm) {
     bpmHistory = bpmHistory.slice(-BPM_AVERAGE_COUNT);
   }
 
-  const avgBpm = bpmHistory.reduce((sum, value) => sum + value, 0) / bpmHistory.length;
+  const avgBpm =
+    bpmHistory.reduce((sum, value) => sum + value, 0) / bpmHistory.length;
   lastKnownBpm = avgBpm;
 
   const currentDefaultBpm = VIDEOS[currentVideoIndex].defaultBpm || 120;
-  status.textContent = `Detected BPM: ${avgBpm.toFixed(2)} (Speed: ${(avgBpm / currentDefaultBpm).toFixed(
-    2
-  )}x) - Video: ${VIDEOS[currentVideoIndex].path}`;
+  status.textContent = `Detected BPM: ${avgBpm.toFixed(2)} (Speed: ${(
+    avgBpm / currentDefaultBpm
+  ).toFixed(2)}x) - Video: ${VIDEOS[currentVideoIndex].path}`;
 
   if (!isVideoLoaded) {
     loadVideo(currentVideoIndex);
@@ -249,7 +270,9 @@ function processBpm(bpm) {
   }
 
   const speedFactor = avgBpm / currentDefaultBpm;
-  const clampedSpeed = Number.isFinite(speedFactor) ? Math.max(0.5, Math.min(2, speedFactor)) : 1;
+  const clampedSpeed = Number.isFinite(speedFactor)
+    ? Math.max(0.5, Math.min(2, speedFactor))
+    : 1;
 
   try {
     video.playbackRate = clampedSpeed;
@@ -269,7 +292,8 @@ function simulateBpm() {
     startMetronome(bpm);
   }
 
-  currentSimulatedBpmIndex = (currentSimulatedBpmIndex + 1) % SIMULATED_BPMS.length;
+  currentSimulatedBpmIndex =
+    (currentSimulatedBpmIndex + 1) % SIMULATED_BPMS.length;
   bpmToggleTimer = window.setTimeout(simulateBpm, DEV_BPM_INTERVAL);
 }
 
@@ -282,7 +306,9 @@ function loadVideo(index) {
   const avgBpm = lastKnownBpm || VIDEOS[index].defaultBpm || 120;
   const currentDefaultBpm = VIDEOS[index].defaultBpm || 120;
   const speedFactor = avgBpm / currentDefaultBpm;
-  const clampedSpeed = Number.isFinite(speedFactor) ? Math.max(0.5, Math.min(2, speedFactor)) : 1;
+  const clampedSpeed = Number.isFinite(speedFactor)
+    ? Math.max(0.5, Math.min(2, speedFactor))
+    : 1;
 
   try {
     video.playbackRate = clampedSpeed;
@@ -303,10 +329,14 @@ function toggleVideo() {
   loadVideo(currentVideoIndex);
   bpmHistory = [];
 
-  const avgBpm = devMode ? currentSimulatedBpm : lastKnownBpm || VIDEOS[currentVideoIndex].defaultBpm || 120;
+  const avgBpm = devMode
+    ? currentSimulatedBpm
+    : lastKnownBpm || VIDEOS[currentVideoIndex].defaultBpm || 120;
   const currentDefaultBpm = VIDEOS[currentVideoIndex].defaultBpm || 120;
   const speedFactor = avgBpm / currentDefaultBpm;
-  const clampedSpeed = Number.isFinite(speedFactor) ? Math.max(0.5, Math.min(2, speedFactor)) : 1;
+  const clampedSpeed = Number.isFinite(speedFactor)
+    ? Math.max(0.5, Math.min(2, speedFactor))
+    : 1;
 
   try {
     video.playbackRate = clampedSpeed;
@@ -323,7 +353,10 @@ function scheduleVideoToggle(bpm) {
   }
 
   const barDurationMs = ((BARS_PER_TOGGLE * BEATS_PER_BAR) / bpm) * 60 * 1000;
-  toggleTimer = window.setTimeout(toggleVideo, Number.isFinite(barDurationMs) ? barDurationMs : 10000);
+  toggleTimer = window.setTimeout(
+    toggleVideo,
+    Number.isFinite(barDurationMs) ? barDurationMs : 10000,
+  );
 }
 
 function scheduleMetronome(bpm) {
@@ -336,10 +369,13 @@ function scheduleMetronome(bpm) {
   }
 
   const beatDurationMs = 60000 / bpm;
-  metronomeTimer = window.setTimeout(() => {
-    playMetronomeClick();
-    scheduleMetronome(bpm);
-  }, Number.isFinite(beatDurationMs) ? beatDurationMs : 500);
+  metronomeTimer = window.setTimeout(
+    () => {
+      playMetronomeClick();
+      scheduleMetronome(bpm);
+    },
+    Number.isFinite(beatDurationMs) ? beatDurationMs : 500,
+  );
 }
 
 function cleanup() {
