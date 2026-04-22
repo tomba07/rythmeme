@@ -15,10 +15,9 @@ const VIDEOS = [
   { path: "bulma.mp4", defaultBpm: 118 },
   { path: "cardance.mp4", defaultBpm: 126 },
   { path: "drake.mp4", defaultBpm: 124 },
-  { path: "joker.mp4", defaultBpm: 94 },
-  { path: "monkey.mp4", defaultBpm: 144 },
+  { path: "joker.mp4", defaultBpm: 99 },
   { path: "peterparker.mp4", defaultBpm: 184 },
-  { path: "pingu.mp4", defaultBpm: 106 },
+  { path: "pingu.mp4", defaultBpm: 114 },
   { path: "pingu2.mp4", defaultBpm: 128 },
   { path: "pingu3.mp4", defaultBpm: 110 },
   { path: "toothless.mp4", defaultBpm: 136 },
@@ -378,9 +377,8 @@ function updatePlaybackRate(avgBpm, defaultBpm, options = {}) {
   }
 
   if (!playbackRateAnimationFrame) {
-    playbackRateAnimationFrame = window.requestAnimationFrame(
-      smoothPlaybackRate,
-    );
+    playbackRateAnimationFrame =
+      window.requestAnimationFrame(smoothPlaybackRate);
   }
 }
 
@@ -409,9 +407,9 @@ function applyPlaybackRate(nextRate) {
   try {
     video.playbackRate = nextRate;
     if (video.paused && isVideoLoaded) {
-      video.play().catch((error) =>
-        console.error("Video playback resume error:", error),
-      );
+      video
+        .play()
+        .catch((error) => console.error("Video playback resume error:", error));
     }
   } catch (error) {
     console.error("Error setting playback rate:", error);
