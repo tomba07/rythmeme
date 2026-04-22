@@ -28,7 +28,7 @@
         z-index: 10;
       }
       #loading {
-        display: flex;
+        display: none;
         justify-content: center;
         align-items: center;
         color: white;
@@ -45,6 +45,38 @@
         animation: spin 1s linear infinite;
         margin-right: 10px;
       }
+      #controls {
+        position: absolute;
+        z-index: 20;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+        color: white;
+        text-align: center;
+        max-width: 420px;
+        padding: 24px;
+        background: rgba(0, 0, 0, 0.55);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 16px;
+        backdrop-filter: blur(12px);
+      }
+      #startButton {
+        border: 0;
+        border-radius: 999px;
+        padding: 12px 20px;
+        font-size: 16px;
+        font-weight: 600;
+        cursor: pointer;
+        background: #ffffff;
+        color: #111111;
+      }
+      #helperText {
+        margin: 0;
+        font-size: 14px;
+        line-height: 1.4;
+        color: rgba(255, 255, 255, 0.8);
+      }
       @keyframes spin {
         0% {
           transform: rotate(0deg);
@@ -56,6 +88,10 @@
     </style>
   </head>
   <body>
+    <div id="controls">
+      <button id="startButton" type="button">Enable microphone</button>
+      <p id="helperText">Run this on <code>localhost</code>, then allow mic access to start BPM syncing.</p>
+    </div>
     <div id="loading">
       <div class="loader"></div>
       Detecting BPM...
@@ -64,6 +100,8 @@
       <source src="video2.mp4" type="video/mp4" />
     </video>
     <p id="status">Listening for BPM... (Default speed: 1x)</p>
+    <script src="node_modules/essentia.js/dist/essentia-wasm.web.js"></script>
+    <script src="node_modules/essentia.js/dist/essentia.js-core.umd.js"></script>
     <script type="module" src="renderer.js"></script>
   </body>
 </html>
