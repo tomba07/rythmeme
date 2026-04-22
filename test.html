@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>95 BPM Timewarps – Intense Ramps</title>
+    <style>
+        :root {
+            --bg: #000;
+            --border: #fff
+        }
+
+        * {
+            box-sizing: border-box
+        }
+
+        body {
+            margin: 0;
+            background: var(--bg);
+            height: 100vh;
+            display: grid;
+            place-items: center;
+            font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+        }
+
+        .stage {
+            position: relative;
+            width: min(80vw, 1280px);
+            aspect-ratio: 16/9;
+            border: 2px solid var(--border);
+            border-radius: 12px;
+            overflow: hidden;
+            background: #111;
+        }
+
+        video {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: translateZ(0);
+            filter: contrast(1.05) saturate(1.05);
+        }
+
+        /* Subtle, but visible flash */
+        .flash {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            opacity: 0;
+            mix-blend-mode: screen;
+            z-index: 2;
+            background: radial-gradient(120% 120% at 50% 50%, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.0) 60%);
+            transition: opacity 90ms ease-out;
+        }
+
+        .flash.on {
+            opacity: 0.22;
+        }
+
+        /* Start overlay if autoplay is blocked */
+        .start {
+            position: absolute;
+            inset: 0;
+            display: grid;
+            place-items: center;
+            z-index: 3;
+            background: linear-gradient(180deg, rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0.35));
+            backdrop-filter: blur(2px);
+            color: #fff;
+            font-weight: 700;
+            letter-spacing: .3px;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity .2s ease;
+        }
+
+        .start.show {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        .btn {
+            padding: 14px 20px;
+            border: 1px solid #fff;
+            border-radius: 999px;
+            cursor: pointer;
+            user-select: none;
+            text-align: center;
+        }
+
+        .small {
+            font-size: .9rem;
+            opacity: .85;
+            margin-top: 10px;
+            font-weight: 500;
+            text-align: center;
+        }
+
+        .hud {
+            position: absolute;
+            left: 12px;
+            bottom: 10px;
+            z-index: 4;
+            color: #fff;
+            opacity: .9;
+            font-size: 12px;
+            background: rgba(0, 0, 0, .35);
+            padding: 6px 8px;
+            border-radius: 8px;
+        }
+
+        .hud b {
+            font-weight: 700
+        }
+    </style>
+</head>
+
+<body>
+    <div class="stage" id="stage">
+        <video id="video" autoplay muted playsinline preload="auto" loop>
+            <source src="video3.mp4"
+                type="video/mp4" />
+        </video>
+        <div class="flash" id="flash"></div>
+        <div class="start" id="start">
+            <div>
+                <div class="btn" id="startBtn">Tap to Start</div>
+                <div class="small">95 BPM timewarps + subtle flashes</div>
+            </div>
+        </div>
+        <div class="hud" id="hud">BPM: <b>95</b> • Beat: <span id="beatNum">–</span></div>
+    </div>
+
+    <script>
+        /* ================== MUSICAL CONFIG ================== */
+        const BPM = 95;                           // target tempo
+        const BEAT_MS = 60000 / BPM;              // ~631.58 ms
+        const METER_BEATS = 4;                    // 4/4 time
+        const PHRASE_BEATS = 16;                  // 4 bars loop
+
+        // Intensity (go wild here)
+        const FAST_MAX = 1.45;                    // strong burst on downbeats
+        const SLOW_MIN = 0.18;                    // strong dip on backbeats
+
+        // Ramp timing relative to a beat (musical feel)
+        const RAMP_IN_FRAC = 0.28;               // % of beat to reach target
+        const RAMP_OUT_FRAC = 0.40;               // % of beat to return to 1.0
+
+        // Flashes (tasteful but present)
+        const FLASH_HOLD_MS = 100;
+        const FLASH_ON_DOWNBEATS = true;          // flash on 1 & 3
+        const FLASH_ON_BACKBEATS = false;         // set true to flash on 2 & 4 too
+
+        // Optional: tiny eighth-note motion between beats
+        const EIGHTH_GHOSTS = true;
+        const EIGHTH_PUSH = 1.12;                  // small rise on &-of-1, &-of-2...
+        const EIGHTH_FRAC_IN = 0.18;
+        const EIGHTH_FRAC_OUT = 0.22;
+
+        /* ================== RUNTIME ================== */
+        const BASE_RATE = 1.0;
+        const video = document.getElementById('video');
+        const flash = document.getElementById('flash');
+        const startOverlay = document.getElementById('start');
+        const startBtn = document.getElementById('startBtn');
+        const beatNumEl = document.getElementById('beatNum');
+
+        let intervalId = null;
+        let startClock = null;
+        let beatIndex = 0;
+
+        function easeCos(a, b, t) { const k = (1 - Math.cos(Math.PI * t)) / 2; return a + (b - a) * k; }
+
+        function rampRate(target, durMs) {
+            const begin = video.playbackRate;
+            const t0 = performance.now();
+            function step(now) {
+                const t = Math.min(1, (now - t0) / durMs);
+                video.playbackRate = easeCos(begin, target, t);
+                if (t < 1) requestAnimationFrame(step);
+            }
+            requestAnimationFrame(step);
+        }
+
+        function flashHit() {
+            flash.classList.add('on');
+            setTimeout(() => flash.classList.remove('on'), FLASH_HOLD_MS);
+        }
+
+        function scheduleEighth(beatStartMs) {
+            if (!EIGHTH_GHOSTS) return;
+            const eighthAt = beatStartMs + (BEAT_MS / 2); // the "&" of the beat
+            const now = performance.now();
+            const wait = Math.max(0, eighthAt - now);
+            const inMs = BEAT_MS * EIGHTH_FRAC_IN;
+            const outMs = BEAT_MS * EIGHTH_FRAC_OUT;
+
+            setTimeout(() => {
+                rampRate(EIGHTH_PUSH, inMs);
+                setTimeout(() => rampRate(BASE_RATE, outMs), inMs);
+            }, wait);
+        }
+
+        function doBeat(i, beatStartMs) {
+            // Which beat of the bar? 0..3
+            const inBar = i % METER_BEATS;  // 0,1,2,3 ~ 1,2,3,4
+            const inPhrase = i % PHRASE_BEATS;
+
+            beatNumEl.textContent = `${(inBar + 1)}/${METER_BEATS} • ${inPhrase + 1}/${PHRASE_BEATS}`;
+
+            // Choose target based on beat position
+            let target = BASE_RATE;
+            let shouldFlash = false;
+
+            // Downbeats: 1 & 3 (inBar 0 and 2)
+            if (inBar === 0 || inBar === 2) {
+                target = FAST_MAX;
+                if (FLASH_ON_DOWNBEATS) shouldFlash = true;
+            }
+            // Backbeats: 2 & 4 (inBar 1 and 3)
+            if (inBar === 1 || inBar === 3) {
+                target = SLOW_MIN;
+                if (FLASH_ON_BACKBEATS) shouldFlash = true;
+            }
+
+            const inMs = BEAT_MS * RAMP_IN_FRAC;
+            const outMs = BEAT_MS * RAMP_OUT_FRAC;
+
+            // Ramp into target then back toward 1.0 within the beat
+            rampRate(target, inMs);
+            setTimeout(() => rampRate(BASE_RATE, outMs), inMs);
+
+            if (shouldFlash) flashHit();
+
+            // Optional tiny motion on the "&" (eighth note)
+            scheduleEighth(beatStartMs);
+        }
+
+        function startSequencer() {
+            stopSequencer();
+            beatIndex = 0;
+            video.playbackRate = BASE_RATE;
+
+            // Align to monotonic clock to minimize drift
+            startClock = performance.now() + 200; // small lead-in
+            const tick = () => {
+                const now = performance.now();
+                const elapsed = now - startClock;
+                const currentBeat = Math.floor(elapsed / BEAT_MS);
+                // schedule the next beat exactly
+                const nextBeatStart = startClock + (beatIndex * BEAT_MS);
+                while (currentBeat >= beatIndex) {
+                    doBeat(beatIndex, nextBeatStart);
+                    beatIndex++;
+                }
+                // keep ticking
+            };
+
+            // Use a tight interval; we also schedule inside doBeat for sub-events
+            intervalId = setInterval(tick, 25);
+        }
+
+        function stopSequencer() {
+            if (intervalId) clearInterval(intervalId);
+            intervalId = null;
+        }
+
+        async function tryAutoplay() {
+            try {
+                video.muted = true;
+                await video.play();
+                startSequencer();
+                startOverlay.classList.remove('show');
+            } catch {
+                startOverlay.classList.add('show');
+            }
+        }
+
+        window.addEventListener('load', tryAutoplay);
+        startBtn.addEventListener('click', async () => {
+            try { await video.play(); } catch { }
+            startSequencer();
+            startOverlay.classList.remove('show');
+        });
+
+        // Safety: if playback resumes, ensure sequencer is running
+        video.addEventListener('playing', () => { if (!intervalId) startSequencer(); });
+
+        // Keep the loop tight when tab regains focus
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible' && !intervalId) startSequencer();
+        });
+    </script>
+</body>
+
+</html>
