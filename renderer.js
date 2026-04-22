@@ -1,6 +1,3 @@
-const EssentiaModule = window.Essentia;
-const EssentiaWasmFactory = window.EssentiaWASM;
-
 const TARGET_SAMPLE_RATE = 44100;
 const BUFFER_DURATION = 15;
 const BPM_AVERAGE_COUNT = 5;
@@ -10,6 +7,8 @@ const DEV_BPM_INTERVAL = 20000;
 const SIMULATED_BPMS = [120, 128, 140, 160];
 const METRONOME_FREQUENCY = 440;
 const METRONOME_DURATION = 0.05;
+const PLAYBACK_RATE_SMOOTHING = 0.18;
+const MIN_PLAYBACK_RATE_DELTA = 0.01;
 
 const VIDEOS = [
   { path: "batmanrobin.mp4", defaultBpm: 122 },
@@ -17,7 +16,7 @@ const VIDEOS = [
   { path: "cardance.mp4", defaultBpm: 126 },
   { path: "drake.mp4", defaultBpm: 124 },
   { path: "joker.mp4", defaultBpm: 94 },
-  { path: "monkey.mp4", defaultBpm: 140 },
+  { path: "monkey.mp4", defaultBpm: 144 },
   { path: "peterparker.mp4", defaultBpm: 184 },
   { path: "pingu.mp4", defaultBpm: 106 },
   { path: "pingu2.mp4", defaultBpm: 128 },
@@ -39,7 +38,6 @@ const controls = document.getElementById("controls");
 const startButton = document.getElementById("startButton");
 const helperText = document.getElementById("helperText");
 
-let essentia;
 let audioContext;
 let mediaStream;
 let mediaSource;
@@ -55,6 +53,12 @@ let bpmToggleTimer;
 let currentSimulatedBpm = SIMULATED_BPMS[currentSimulatedBpmIndex];
 let videoCache = new Map();
 let lastKnownBpm = null;
+let bpmWorker;
+let isBpmWorkerReady = false;
+let isBpmAnalysisInFlight = false;
+let pendingAnalysisBuffer = null;
+let playbackRateAnimationFrame = null;
+let targetPlaybackRate = 1;
 
 const devMode =
   new URLSearchParams(window.location.search).get("dev") === "true";
@@ -68,7 +72,7 @@ async function init() {
 
   try {
     await preloadVideos();
-    await initEssentia();
+    await initBpmWorker();
 
     if (devMode) {
       audioContext = new (window.AudioContext || window.webkitAudioContext)({
@@ -110,13 +114,43 @@ async function preloadVideos() {
   );
 }
 
-async function initEssentia() {
-  if (!EssentiaModule || !EssentiaWasmFactory) {
-    throw new Error("Essentia.js browser bundles did not load.");
-  }
+function initBpmWorker() {
+  return new Promise((resolve, reject) => {
+    bpmWorker = new Worker("bpm-worker.js", { type: "module" });
 
-  const wasmModule = await EssentiaWasmFactory();
-  essentia = new EssentiaModule(wasmModule);
+    bpmWorker.addEventListener("message", (event) => {
+      const { type, bpm, error } = event.data;
+
+      if (type === "ready") {
+        isBpmWorkerReady = true;
+        resolve();
+        return;
+      }
+
+      if (type === "bpm") {
+        isBpmAnalysisInFlight = false;
+        if (Number.isFinite(bpm)) {
+          processBpm(bpm);
+        }
+        flushPendingAnalysis();
+        return;
+      }
+
+      if (type === "error") {
+        isBpmAnalysisInFlight = false;
+        console.error("BPM worker error:", error);
+        if (!isBpmWorkerReady) {
+          reject(new Error(error || "BPM worker failed to initialize."));
+        }
+        flushPendingAnalysis();
+      }
+    });
+
+    bpmWorker.addEventListener("error", (event) => {
+      console.error("BPM worker crashed:", event.error || event.message);
+      reject(new Error("BPM worker crashed during initialization."));
+    });
+  });
 }
 
 async function startMicrophonePipeline() {
@@ -169,21 +203,31 @@ function appendAudioChunk(chunk) {
     return;
   }
 
-  const audioSlice = new Float32Array(audioBuffer.slice(0, requiredSamples));
-  const audioVector = essentia.arrayToVector(audioSlice);
-
-  try {
-    const result = essentia.RhythmExtractor2013(audioVector);
-    processBpm(result.bpm);
-  } catch (error) {
-    console.error("Error in RhythmExtractor2013:", error);
-  }
-
-  if (typeof audioVector.delete === "function") {
-    audioVector.delete();
-  }
+  queueBpmAnalysis(new Float32Array(audioBuffer.slice(0, requiredSamples)));
 
   audioBuffer = audioBuffer.slice(Math.floor(audioBuffer.length / 2));
+}
+
+function queueBpmAnalysis(audioSlice) {
+  pendingAnalysisBuffer = audioSlice;
+  flushPendingAnalysis();
+}
+
+function flushPendingAnalysis() {
+  if (!isBpmWorkerReady || isBpmAnalysisInFlight || !pendingAnalysisBuffer) {
+    return;
+  }
+
+  const audioSlice = pendingAnalysisBuffer;
+  pendingAnalysisBuffer = null;
+  isBpmAnalysisInFlight = true;
+  bpmWorker.postMessage(
+    {
+      type: "analyze",
+      audioBuffer: audioSlice.buffer,
+    },
+    [audioSlice.buffer],
+  );
 }
 
 function resampleAudio(input, inputRate, outputRate) {
@@ -269,16 +313,7 @@ function processBpm(bpm) {
     isVideoLoaded = true;
   }
 
-  const speedFactor = avgBpm / currentDefaultBpm;
-  const clampedSpeed = Number.isFinite(speedFactor)
-    ? Math.max(0.5, Math.min(2, speedFactor))
-    : 1;
-
-  try {
-    video.playbackRate = clampedSpeed;
-  } catch (error) {
-    console.error("Error setting playback rate:", error);
-  }
+  updatePlaybackRate(avgBpm, currentDefaultBpm);
 
   loading.style.display = "none";
 }
@@ -305,16 +340,7 @@ function loadVideo(index) {
 
   const avgBpm = lastKnownBpm || VIDEOS[index].defaultBpm || 120;
   const currentDefaultBpm = VIDEOS[index].defaultBpm || 120;
-  const speedFactor = avgBpm / currentDefaultBpm;
-  const clampedSpeed = Number.isFinite(speedFactor)
-    ? Math.max(0.5, Math.min(2, speedFactor))
-    : 1;
-
-  try {
-    video.playbackRate = clampedSpeed;
-  } catch (error) {
-    console.error("Error setting initial playback rate:", error);
-  }
+  updatePlaybackRate(avgBpm, currentDefaultBpm, { immediate: true });
 
   video.play().catch((error) => console.error("Video playback error:", error));
 }
@@ -333,18 +359,63 @@ function toggleVideo() {
     ? currentSimulatedBpm
     : lastKnownBpm || VIDEOS[currentVideoIndex].defaultBpm || 120;
   const currentDefaultBpm = VIDEOS[currentVideoIndex].defaultBpm || 120;
-  const speedFactor = avgBpm / currentDefaultBpm;
+  updatePlaybackRate(avgBpm, currentDefaultBpm, { immediate: true });
+
+  scheduleVideoToggle(avgBpm);
+}
+
+function updatePlaybackRate(avgBpm, defaultBpm, options = {}) {
+  const speedFactor = avgBpm / defaultBpm;
   const clampedSpeed = Number.isFinite(speedFactor)
     ? Math.max(0.5, Math.min(2, speedFactor))
     : 1;
 
-  try {
-    video.playbackRate = clampedSpeed;
-  } catch (error) {
-    console.error("Error setting playback rate after toggle:", error);
+  targetPlaybackRate = clampedSpeed;
+
+  if (options.immediate) {
+    applyPlaybackRate(clampedSpeed);
+    return;
   }
 
-  scheduleVideoToggle(avgBpm);
+  if (!playbackRateAnimationFrame) {
+    playbackRateAnimationFrame = window.requestAnimationFrame(
+      smoothPlaybackRate,
+    );
+  }
+}
+
+function smoothPlaybackRate() {
+  playbackRateAnimationFrame = null;
+
+  if (!video) {
+    return;
+  }
+
+  const currentRate = Number.isFinite(video.playbackRate)
+    ? video.playbackRate
+    : 1;
+  const delta = targetPlaybackRate - currentRate;
+
+  if (Math.abs(delta) <= MIN_PLAYBACK_RATE_DELTA) {
+    applyPlaybackRate(targetPlaybackRate);
+    return;
+  }
+
+  applyPlaybackRate(currentRate + delta * PLAYBACK_RATE_SMOOTHING);
+  playbackRateAnimationFrame = window.requestAnimationFrame(smoothPlaybackRate);
+}
+
+function applyPlaybackRate(nextRate) {
+  try {
+    video.playbackRate = nextRate;
+    if (video.paused && isVideoLoaded) {
+      video.play().catch((error) =>
+        console.error("Video playback resume error:", error),
+      );
+    }
+  } catch (error) {
+    console.error("Error setting playback rate:", error);
+  }
 }
 
 function scheduleVideoToggle(bpm) {
@@ -388,6 +459,9 @@ function cleanup() {
   if (metronomeTimer) {
     clearTimeout(metronomeTimer);
   }
+  if (playbackRateAnimationFrame) {
+    cancelAnimationFrame(playbackRateAnimationFrame);
+  }
 
   if (processorNode) {
     processorNode.disconnect();
@@ -400,6 +474,9 @@ function cleanup() {
   }
   if (audioContext) {
     audioContext.close();
+  }
+  if (bpmWorker) {
+    bpmWorker.terminate();
   }
 
   videoCache.forEach((url) => URL.revokeObjectURL(url));
